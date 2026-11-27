@@ -3,8 +3,9 @@
 A public sandbox for small, original puzzles, simulations, and toys. Fun comes
 first; educational value or public write-ups are optional bonuses.
 
-**Status:** Guess the Rule has a first playable version that still needs
-play-testing. Nothing else is implemented, and no framework is used.
+**Status:** all three experiments have a first playable version that still
+needs play-testing. Each one is a single HTML file with no dependencies or
+framework.
 
 ## Backlog
 
@@ -20,10 +21,27 @@ play-testing. Nothing else is implemented, and no framework is used.
    - Play: <https://wavde.github.io/curiosity-lab/guess-the-rule/>, or open
      [`guess-the-rule/index.html`](guess-the-rule/index.html) in a browser. It
      is one file with no dependencies and works offline.
-2. **Rumor Garden.** Choose a few seed nodes in a generated network to make a
-   rumor spread as far as possible.
-3. **Noisy Dilemma Pocket Tournament.** Run a repeated prisoner's dilemma
-   round-robin with a noise slider and user-written strategies.
+2. **Rumor Garden.** Pick 3 people in a generated friendship network to start a
+   rumor that spreads by chance from friend to friend. Score is the expected
+   reach over 1,000 simulated spreads. Some groups are dense and some are only
+   joined by thin bridges, so the most-connected people are often a trap.
+   - Scope: generated networks only, one spread model, 3 picks, a replayable
+     puzzle number, and a comparison with the "three most-connected people"
+     strategy.
+   - Done when several puzzles are playable and some picks beat the hub
+     strategy. (A greedy search beats it on all of puzzles 1–20.)
+   - Play: <https://wavde.github.io/curiosity-lab/rumor-garden/>, or open
+     [`rumor-garden/index.html`](rumor-garden/index.html).
+3. **Noisy Dilemma.** Write a strategy in a few lines of JavaScript and enter
+   it in a repeated prisoner's dilemma round-robin against seven built-in
+   strategies. A noise slider flips some moves by accident; watch the rankings
+   reshuffle.
+   - Scope: built-in strategies, a simple strategy format, a noise setting, a
+     results table, and your rank at several noise levels.
+   - Done when a user-written strategy can enter a tournament and the results
+     change visibly as the noise changes.
+   - Play: <https://wavde.github.io/curiosity-lab/noisy-dilemma/>, or open
+     [`noisy-dilemma/index.html`](noisy-dilemma/index.html).
 
 ## Ground rules
 

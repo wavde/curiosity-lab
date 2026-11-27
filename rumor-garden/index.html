@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rumor Garden</title>
+<style>
+  :root { --seed: #c2185b; --heard: #f8bbd0; }
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 1.5rem auto; padding: 0 1rem; color: #222; }
+  h1 { margin: 0 0 .25rem; }
+  .help { font-size: .95rem; line-height: 1.45; margin: .25rem 0; }
+  .controls { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; align-items: center; }
+  button, input { font: inherit; padding: .35rem .6rem; }
+  button { cursor: pointer; }
+  input[type=number] { width: 5.5rem; }
+  #seedsLeft { margin-left: auto; font-weight: 600; }
+  svg { width: 100%; height: auto; border: 1px solid #ccc; background: #fbfbf7; display: block; }
+  .edge { stroke: #c8c8c8; stroke-width: 1.2; }
+  .edge.used { stroke: var(--seed); stroke-width: 2.5; }
+  .node { fill: #fff; stroke: #555; stroke-width: 1.5; cursor: pointer; }
+  .node.heard { fill: var(--heard); }
+  .node.seed { fill: var(--seed); stroke: #7a0e38; stroke-width: 3; }
+  #result { min-height: 3em; font-weight: 600; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>Rumor Garden</h1>
+<p class="help">Each dot is a person; lines are friendships. Pick <b>3 people</b> to start a rumor,
+  then press <b>Spread</b>. Each person who hears it gets one chance to tell each friend, and each
+  telling works only some of the time. Your score is the <b>expected reach</b>: the average number of
+  people who hear it over 1,000 simulated spreads.</p>
+<p class="help">Can you beat the obvious move of picking the three most-connected people?</p>
+
+<div class="controls">
+  <label>Puzzle # <input id="puzzle" type="number" min="1" max="99999"></label>
+  <button id="newPuzzle">New puzzle</button>
+  <button id="clear">Clear picks</button>
+  <button id="spread">Spread</button>
+  <span id="seedsLeft"></span>
+</div>
+<svg id="garden" viewBox="0 0 640 440" role="img" aria-label="Friendship network"></svg>
+<p id="result" role="status"></p>
+
+<script>
+// core-start
+const SEED_BUDGET = 3;
+const SPREAD_CHANCE = 0.25;
+const TRIALS = 1000;
+const WIDTH = 640, HEIGHT = 440;
+
+function mulberry32(a) {
+  return function () {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Four friend groups of different sizes and densities, joined by a few bridges.
+function makeGraph(puzzle) {
+  const rnd = mulberry32(puzzle * 9973 + 17);
+  const pick = (n) => Math.floor(rnd() * n);
+  const sizes = [14 + pick(5), 8 + pick(4), 6 + pick(3), 5 + pick(3)];
+  const density = [0.4, 0.45, 0.5, 0.55];
+  const nodes = [];
+  const members = sizes.map(() => []);
+  const angle0 = rnd() * Math.PI * 2;
+
+  sizes.forEach((size, c) => {
+    const a = angle0 + (c * Math.PI) / 2 + (rnd() - 0.5) * 0.6;
+    const cx = WIDTH / 2 + Math.cos(a) * 170;
+    const cy = HEIGHT / 2 + Math.sin(a) * 115;
+    const radius = 17 * Math.sqrt(size);
+    for (let k = 0; k < size; k++) {
+      let x, y;
+      for (let tries = 0; tries < 60; tries++) {
+        const r = radius * Math.sqrt(rnd());
+        const t = rnd() * Math.PI * 2;
+        x = cx + r * Math.cos(t);
+        y = cy + r * Math.sin(t);
+        if (nodes.every((n) => Math.hypot(n.x - x, n.y - y) > 22)) break;
+      }
+      members[c].push(nodes.length);
+      nodes.push({ x, y, group: c });
+    }
+  });
+
+  const adj = nodes.map(() => new Set());
+  const link = (i, j) => { if (i !== j) { adj[i].add(j); adj[j].add(i); } };
+  members.forEach((group, c) => {
+    for (let i = 0; i < group.length; i++)
+      for (let j = i + 1; j < group.length; j++)
+        if (rnd() < density[c]) link(group[i], group[j]);
+    for (const i of group) {
+      if (adj[i].size) continue;
+      const nearest = group.filter((j) => j !== i)
+        .sort((p, q) => Math.hypot(nodes[p].x - nodes[i].x, nodes[p].y - nodes[i].y) -
+                        Math.hypot(nodes[q].x - nodes[i].x, nodes[q].y - nodes[i].y))[0];
+      link(i, nearest);
+    }
+  });
+  const randomMember = (c) => members[c][pick(members[c].length)];
+  for (let c = 0; c < 4; c++) link(randomMember(c), randomMember((c + 1) % 4));
+  if (rnd() < 0.5) link(randomMember(0), randomMember(2));
+  else link(randomMember(1), randomMember(3));
+
+  const edges = [];
+  adj.forEach((set, i) => set.forEach((j) => { if (i < j) edges.push([i, j]); }));
+  return { nodes, adj: adj.map((s) => [...s].sort((a, b) => a - b)), edges };
+}
+
+// Independent cascade: each newly informed person gets one try per uninformed friend.
+function simulate(graph, seeds, chance, rnd) {
+  const heard = new Uint8Array(graph.nodes.length);
+  seeds.forEach((s) => { heard[s] = 1; });
+  const waves = [[...seeds]];
+  const via = [];
+  let frontier = [...seeds];
+  let count = seeds.length;
+  while (frontier.length) {
+    const next = [];
+    for (const u of frontier)
+      for (const v of graph.adj[u])
+        if (!heard[v] && rnd() < chance) { heard[v] = 1; next.push(v); via.push([u, v]); count++; }
+    if (next.length) waves.push(next);
+    frontier = next;
+  }
+  return { count, waves, via };
+}
+
+function expectedReach(graph, seeds, puzzle) {
+  const rnd = mulberry32(puzzle * 31 + 7);
+  let total = 0;
+  for (let t = 0; t < TRIALS; t++) total += simulate(graph, seeds, SPREAD_CHANCE, rnd).count;
+  return total / TRIALS;
+}
+
+function hubSeeds(graph, k) {
+  return graph.adj.map((a, i) => [a.length, i])
+    .sort((a, b) => b[0] - a[0] || a[1] - b[1])
+    .slice(0, k).map(([, i]) => i);
+}
+// core-end
+
+const $ = (id) => document.getElementById(id);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+let puzzle, graph, seeds, best = {}, animating = false, timer = null;
+
+function loadPuzzle(n) {
+  puzzle = Math.max(1, Math.min(99999, Math.floor(n) || 1));
+  $('puzzle').value = puzzle;
+  graph = makeGraph(puzzle);
+  seeds = [];
+  stopAnimation();
+  $('result').textContent = best[puzzle] ? bestLine() : '';
+  render();
+}
+
+function stopAnimation() {
+  clearTimeout(timer);
+  animating = false;
+}
+
+function render(heard = new Set(), used = []) {
+  const svg = $('garden');
+  const usedKeys = new Set(used.map(([u, v]) => `${Math.min(u, v)}-${Math.max(u, v)}`));
+  const lines = graph.edges.map(([i, j]) => {
+    const l = document.createElementNS(SVG_NS, 'line');
+    l.setAttribute('x1', graph.nodes[i].x); l.setAttribute('y1', graph.nodes[i].y);
+    l.setAttribute('x2', graph.nodes[j].x); l.setAttribute('y2', graph.nodes[j].y);
+    l.setAttribute('class', 'edge' + (usedKeys.has(`${i}-${j}`) ? ' used' : ''));
+    return l;
+  });
+  const circles = graph.nodes.map((n, i) => {
+    const c = document.createElementNS(SVG_NS, 'circle');
+    c.setAttribute('cx', n.x); c.setAttribute('cy', n.y); c.setAttribute('r', 9);
+    c.setAttribute('class', 'node' + (seeds.includes(i) ? ' seed' : heard.has(i) ? ' heard' : ''));
+    const title = document.createElementNS(SVG_NS, 'title');
+    title.textContent = `${graph.adj[i].length} friends`;
+    c.append(title);
+    c.addEventListener('click', () => toggleSeed(i));
+    return c;
+  });
+  svg.replaceChildren(...lines, ...circles);
+  $('seedsLeft').textContent = `Picks left: ${SEED_BUDGET - seeds.length}`;
+  $('spread').disabled = seeds.length !== SEED_BUDGET || animating;
+}
+
+function toggleSeed(i) {
+  if (animating) return;
+  if (seeds.includes(i)) seeds = seeds.filter((s) => s !== i);
+  else if (seeds.length < SEED_BUDGET) seeds.push(i);
+  render();
+}
+
+function bestLine() {
+  const b = best[puzzle];
+  const hub = expectedReach(graph, hubSeeds(graph, SEED_BUDGET), puzzle);
+  const verdict = b > hub + 0.05 ? 'You beat the hub strategy!' : 'The hub strategy is ahead. Can you beat it?';
+  return `Your best on puzzle ${puzzle}: ${b.toFixed(1)}. Three most-connected people: ${hub.toFixed(1)}. ${verdict}`;
+}
+
+function spread() {
+  if (seeds.length !== SEED_BUDGET || animating) return;
+  const run = simulate(graph, seeds, SPREAD_CHANCE, Math.random);
+  const reach = expectedReach(graph, seeds, puzzle);
+  best[puzzle] = Math.max(best[puzzle] || 0, reach);
+  animating = true;
+  const heard = new Set();
+  let wave = 0;
+  const step = () => {
+    run.waves[wave].forEach((v) => heard.add(v));
+    const shown = run.via.filter(([, v]) => heard.has(v));
+    render(heard, shown);
+    wave++;
+    if (wave < run.waves.length) { timer = setTimeout(step, 350); return; }
+    animating = false;
+    render(heard, shown);
+    $('result').textContent =
+      `This spread reached ${run.count} of ${graph.nodes.length}. Expected reach for these picks: ${reach.toFixed(1)}. ` + bestLine();
+  };
+  step();
+}
+
+$('puzzle').addEventListener('change', (e) => loadPuzzle(Number(e.target.value)));
+$('newPuzzle').onclick = () => loadPuzzle(1 + Math.floor(Math.random() * 99999));
+$('clear').onclick = () => { if (!animating) { seeds = []; render(); } };
+$('spread').onclick = spread;
+
+loadPuzzle(1 + Math.floor(Math.random() * 99999));
+</script>
+</body>
+</html>

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noisy Dilemma</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 1.5rem auto; padding: 0 1rem; color: #222; }
+  h1 { margin: 0 0 .25rem; }
+  h2 { font-size: 1.05rem; margin: 1.25rem 0 .25rem; }
+  .help { font-size: .95rem; line-height: 1.45; margin: .25rem 0; }
+  .controls { display: flex; flex-wrap: wrap; gap: .75rem; margin: .75rem 0; align-items: center; }
+  button, input, textarea { font: inherit; }
+  button { padding: .35rem .8rem; cursor: pointer; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 11rem; font-family: ui-monospace, Consolas, monospace; font-size: .9rem; padding: .5rem; }
+  #name { padding: .3rem .5rem; }
+  #noise { width: 12rem; }
+  table { border-collapse: collapse; width: 100%; margin: .5rem 0; }
+  th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #ddd; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.you { background: #fff3c4; font-weight: 600; }
+  #error { color: #c33; font-weight: 600; white-space: pre-wrap; }
+  #sweep { font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Noisy Dilemma</h1>
+<p class="help">Two players each choose to <b>cooperate (C)</b> or <b>defect (D)</b>, 200 times in a row.
+  Both cooperating earns 3 each; both defecting earns 1 each; a defector facing a cooperator earns 5
+  and the cooperator earns 0. Every strategy plays every other one.</p>
+<p class="help">The twist: <b>noise</b>. Sometimes a move gets flipped by accident. Write a strategy,
+  then slide the noise up and watch which kinds of forgiveness survive.</p>
+
+<h2>Your strategy</h2>
+<div class="controls"><label>Name <input id="name" value="My strategy"></label></div>
+<textarea id="code" spellcheck="false" aria-label="Strategy code"></textarea>
+<p class="help">You get <code>my</code> and <code>their</code> (arrays of past moves, after noise),
+  <code>round</code> (starting at 0), and <code>random()</code>. Return <code>'C'</code> or
+  <code>'D'</code>.</p>
+
+<div class="controls">
+  <button id="run">Run tournament</button>
+  <label>Noise <input id="noise" type="range" min="0" max="20" step="1" value="0"></label>
+  <span id="noiseLabel"></span>
+</div>
+<p id="error" role="alert"></p>
+
+<h2>Results</h2>
+<p class="help">Average points per round across all matches. Changing the noise re-runs the
+  tournament.</p>
+<table>
+  <thead><tr><th>#</th><th>Strategy</th><th class="num">Points / round</th></tr></thead>
+  <tbody id="results"></tbody>
+</table>
+<p id="sweep" role="status"></p>
+
+<script>
+// core-start
+const ROUNDS = 200;
+const REPEATS = 5;
+const TOURNAMENT_SEED = 2026;
+const PAYOFF = { CC: [3, 3], CD: [0, 5], DC: [5, 0], DD: [1, 1] };
+const last = (moves) => moves[moves.length - 1];
+
+const BUILT_INS = [
+  { name: 'Always cooperate', play: () => 'C' },
+  { name: 'Always defect', play: () => 'D' },
+  { name: 'Coin flip', play: (my, their, round, random) => (random() < 0.5 ? 'C' : 'D') },
+  { name: 'Tit for tat', play: (my, their) => (their.length ? last(their) : 'C') },
+  { name: 'Grudger', play: (my, their) => (their.includes('D') ? 'D' : 'C') },
+  {
+    name: 'Generous tit for tat',
+    play: (my, their, round, random) => (last(their) === 'D' && random() >= 1 / 3 ? 'D' : 'C'),
+  },
+  {
+    name: 'Win-stay, lose-shift',
+    play: (my, their) => {
+      if (!my.length) return 'C';
+      return last(their) === 'C' ? last(my) : last(my) === 'C' ? 'D' : 'C';
+    },
+  },
+];
+
+function mulberry32(a) {
+  return function () {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function choose(entrant, my, their, round, random) {
+  let move;
+  try {
+    move = entrant.play(my.slice(), their.slice(), round, random);
+  } catch (err) {
+    throw new Error(`${entrant.name} crashed in round ${round}: ${err.message}`);
+  }
+  if (move !== 'C' && move !== 'D') {
+    throw new Error(`${entrant.name} returned ${JSON.stringify(move)} in round ${round}; expected 'C' or 'D'.`);
+  }
+  return move;
+}
+
+function playMatch(a, b, noise, random) {
+  const movesA = [], movesB = [];
+  let scoreA = 0, scoreB = 0;
+  for (let round = 0; round < ROUNDS; round++) {
+    let moveA = choose(a, movesA, movesB, round, random);
+    let moveB = choose(b, movesB, movesA, round, random);
+    if (random() < noise) moveA = moveA === 'C' ? 'D' : 'C';
+    if (random() < noise) moveB = moveB === 'C' ? 'D' : 'C';
+    movesA.push(moveA);
+    movesB.push(moveB);
+    const [pa, pb] = PAYOFF[moveA + moveB];
+    scoreA += pa;
+    scoreB += pb;
+  }
+  return [scoreA / ROUNDS, scoreB / ROUNDS];
+}
+
+// Round-robin without self-play; a fixed seed keeps results comparable across noise levels.
+function tournament(entrants, noise) {
+  const random = mulberry32(TOURNAMENT_SEED);
+  const totals = entrants.map(() => 0);
+  for (let i = 0; i < entrants.length; i++) {
+    for (let j = i + 1; j < entrants.length; j++) {
+      for (let r = 0; r < REPEATS; r++) {
+        const [si, sj] = playMatch(entrants[i], entrants[j], noise, random);
+        totals[i] += si;
+        totals[j] += sj;
+      }
+    }
+  }
+  const games = (entrants.length - 1) * REPEATS;
+  return entrants
+    .map((e, i) => ({ name: e.name, score: totals[i] / games, index: i }))
+    .sort((x, y) => y.score - x.score || x.index - y.index);
+}
+
+function compileStrategy(name, code) {
+  try {
+    return { name, play: new Function('my', 'their', 'round', 'random', code) };
+  } catch (err) {
+    throw new Error(`${name} has a syntax error: ${err.message}`);
+  }
+}
+// core-end
+
+const $ = (id) => document.getElementById(id);
+const SWEEP = [0, 0.05, 0.1, 0.2];
+const STARTER = `// Forgive a single defection (it might be noise),
+// but defect after two in a row.
+const n = their.length;
+if (n >= 2 && their[n - 1] === 'D' && their[n - 2] === 'D') return 'D';
+return 'C';`;
+
+$('code').value = STARTER;
+
+function entrants() {
+  const name = ($('name').value.trim() || 'My strategy') + ' (you)';
+  return [compileStrategy(name, $('code').value), ...BUILT_INS];
+}
+
+function run() {
+  const noise = Number($('noise').value) / 100;
+  $('noiseLabel').textContent = `${Math.round(noise * 100)}% of moves flipped`;
+  $('error').textContent = '';
+  try {
+    const field = entrants();
+    const results = tournament(field, noise);
+    $('results').replaceChildren(...results.map((r, k) => {
+      const tr = document.createElement('tr');
+      if (r.index === 0) tr.className = 'you';
+      for (const [text, cls] of [[k + 1, ''], [r.name, ''], [r.score.toFixed(2), 'num']]) {
+        const td = document.createElement('td');
+        td.textContent = text;
+        if (cls) td.className = cls;
+        tr.append(td);
+      }
+      return tr;
+    }));
+    const ranks = SWEEP.map((p) => {
+      const rank = tournament(field, p).findIndex((r) => r.index === 0) + 1;
+      return `${Math.round(p * 100)}% → #${rank}`;
+    });
+    $('sweep').textContent = `Your rank by noise: ${ranks.join(', ')} (of ${field.length})`;
+  } catch (err) {
+    $('error').textContent = err.message;
+    $('results').replaceChildren();
+    $('sweep').textContent = '';
+  }
+}
+
+$('run').onclick = run;
+$('noise').addEventListener('input', run);
+run();
+</script>
+</body>
+</html>
