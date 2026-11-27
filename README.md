@@ -45,7 +45,7 @@ framework.
 
 ## Ground rules
 
-- Work on one experiment at a time, each in its own self-contained folder.
+- Keep each experiment small and self-contained in its own folder.
 - Prefer a small runnable artifact over infrastructure.
 - Use only original work, synthetic data, or appropriately licensed public
   inputs. Career documents and private source material do not belong here.
