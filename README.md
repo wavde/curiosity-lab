@@ -29,7 +29,7 @@ framework.
      puzzle number, and a comparison with the "three most-connected people"
      strategy.
    - Done when several puzzles are playable and some picks beat the hub
-     strategy. (A greedy search beats it on all of puzzles 1–20.)
+     strategy. (A greedy search beats it on all of puzzles 1 to 20.)
    - Play: <https://wavde.github.io/curiosity-lab/rumor-garden/>, or open
      [`rumor-garden/index.html`](rumor-garden/index.html).
 3. **Noisy Dilemma.** Write a strategy in a few lines of JavaScript and enter
@@ -58,3 +58,7 @@ Move an experiment into its own repository only if it needs its own
 dependencies, build, or deployment; attracts its own users or contributors;
 needs an independent release cadence; or grows beyond a single-sitting
 project.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
